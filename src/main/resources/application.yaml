@@ -1,0 +1,6 @@
+spring:
+  application:
+    name: vkservice
+
+token:
+  value: 8576dfac8576dfac8576dfac39864ef38c885768576dfacede5518e67acb84514717759
