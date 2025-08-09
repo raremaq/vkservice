@@ -1,6 +1,8 @@
 spring:
   application:
     name: vkservice
+  profiles:
+    active: dev
 
 token:
-  value: 8576dfac8576dfac8576dfac39864ef38c885768576dfacede5518e67acb84514717759
+  value: ${TOKEN_VALUE}

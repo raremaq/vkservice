@@ -29,7 +29,6 @@ public interface VkControllerApi {
     public ResponseEntity<VkResponse> getUserInfo(
             @Parameter(description = "Сервисный ключ приложения VK", required = true)
             @RequestHeader("vk_service_token") String token,
-
             @Parameter(description = "Данные запроса", required = true)
             @Valid @RequestBody VkRequest request
     );
