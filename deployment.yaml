@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vkservice-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vkservice
+  template:
+    metadata:
+      labels:
+        app: vkservice
+    spec:
+      containers:
+        - name: vkservice
+          image: vkservice:0.0.1
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080

@@ -1,1 +1,11 @@
-//todo impl
+FROM openjdk:17-jdk-slim
+
+ENV APP_FILE vkservice-0.0.1-SNAPSHOT.jar
+ENV APP_HOME /app
+ENV TOKEN_VALUE 8576dfac8576dfac8576dfac39864ef38c885768576dfacede5518e67acb84514717759
+
+EXPOSE 8080
+COPY target/$APP_FILE $APP_HOME/
+WORKDIR $APP_HOME
+ENTRYPOINT ["sh", "-c"]
+CMD ["exec java -jar $APP_FILE"]

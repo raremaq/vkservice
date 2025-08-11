@@ -2,8 +2,8 @@ package com.example.vkservice.service.cache;
 
 import com.example.vkservice.dto.VkRequest;
 import com.example.vkservice.dto.VkResponse;
+import com.example.vkservice.service.VkParsingService;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.camel.ProducerTemplate;
@@ -17,36 +17,31 @@ import java.util.Map;
 @Slf4j
 @RequiredArgsConstructor
 public class VkServiceCache {
-    private final static String CACHE_NAME = "vkUserInfo";
+    private static final String CACHE_NAME = "vkUserInfo";
     private static final String VK_SERVICE_TOKEN = "vk_service_token";
     private static final String USER_ID = "user_id";
-    public static final String FIRST_NAME = "first_name";
-    public static final String LAST_NAME = "last_name";
-    public static final String GROUP_ID = "group_id";
-    public static final String MEMBER = "member";
-
+    private static final String GROUP_ID = "group_id";
 
     private final ProducerTemplate template;
-    private final ObjectMapper objectMapper;
-
+    private final VkParsingService parsingService;
 
     @Cacheable(
             value = CACHE_NAME,
             key = "#request.userId.toString() + ':' + #request.groupId.toString()",
             unless = "#result == null"
     )
-
     public VkResponse getUserInfo(VkRequest request, String token) {
-        Map<String, Object> headersBase = new HashMap<>();
-        headersBase.put(VK_SERVICE_TOKEN, token);
-        headersBase.put(USER_ID, request.getUserId());
+        Map<String, Object> headersBase = Map.of(
+                VK_SERVICE_TOKEN, token,
+                USER_ID, request.getUserId()
+        );
 
         // 1) users.get
         String usersRaw = template.requestBodyAndHeaders(
                 "direct:vk-users-get", null, headersBase, String.class);
 
-        JsonNode usersJson = parseJson(usersRaw);
-        failIfVkError(usersJson);
+        JsonNode usersJson = parsingService.parseJson(usersRaw);
+        parsingService.failIfVkError(usersJson);
 
         JsonNode responseArr = usersJson.get("response");
         if (responseArr == null || !responseArr.isArray() || responseArr.isEmpty()) {
@@ -54,8 +49,8 @@ public class VkServiceCache {
         }
 
         JsonNode user = responseArr.get(0);
-        String firstName = asTextSafe(user, FIRST_NAME);
-        String lastName = asTextSafe(user, LAST_NAME);
+        String firstName = parsingService.asTextSafe(user, VkParsingService.FIRST_NAME);
+        String lastName = parsingService.asTextSafe(user, VkParsingService.LAST_NAME);
 
         // 2) groups.isMember
         Map<String, Object> headersGroup = new HashMap<>(headersBase);
@@ -64,89 +59,22 @@ public class VkServiceCache {
         String memberRaw = template.requestBodyAndHeaders(
                 "direct:vk-groups-isMember", null, headersGroup, String.class);
 
-        JsonNode memberJson = parseJson(memberRaw);
+        JsonNode memberJson = parsingService.parseJson(memberRaw);
 
-        // Если VK вернул ошибку, обрабатываем отдельно код 203 (нет доступа к членам группы)
-        if (hasVkError(memberJson)) {
-            int code = getVkErrorCode(memberJson);
-            String msg = getVkErrorMsg(memberJson);
+        if (parsingService.hasVkError(memberJson)) {
+            int code = parsingService.getVkErrorCode(memberJson);
+            String msg = parsingService.getVkErrorMsg(memberJson);
             if (code == 203) {
-                log.warn("VK groups.isMember: access denied (code 203) for group {} and user {}. " +
-                                "Возвращаем member=false. Сообщение VK: {}",
+                log.warn("VK groups.isMember: access denied (code 203) for group {} and user {}. Сообщение VK: {}",
                         request.getGroupId(), request.getUserId(), msg);
 
-                return getVkResponse(firstName, lastName, false);
+                return parsingService.buildVkResponse(firstName, lastName, false);
             } else {
-                // прочие ошибки VK считаем критичными
-                failIfVkError(memberJson);
+                parsingService.failIfVkError(memberJson);
             }
         }
 
-        boolean isMember = extractMemberFlag(memberJson.get("response"));
-        return getVkResponse(firstName, lastName, isMember);
-    }
-
-
-    private static VkResponse getVkResponse(String firstName, String lastName, boolean isMember) {
-        return VkResponse.builder()
-                .firstName(firstName)
-                .lastName(lastName)
-                .middleName(null)
-                .member(isMember)
-                .build();
-    }
-
-    private JsonNode parseJson(String raw) {
-        try {
-            return objectMapper.readTree(raw);
-        } catch (Exception e) {
-            log.error("Ошибка парсинга JSON: {}", raw, e);
-            throw new RuntimeException("Неверный JSON от VK", e);
-        }
-    }
-
-    private boolean hasVkError(JsonNode root) {
-        return root != null && root.has("error");
-    }
-
-    private int getVkErrorCode(JsonNode root) {
-        if (root == null || !root.has("error")) return -1;
-        JsonNode err = root.get("error");
-        return err.has("error_code") ? err.get("error_code").asInt() : -1;
-    }
-
-    private String getVkErrorMsg(JsonNode root) {
-        if (root == null || !root.has("error")) return "Unknown VK error";
-        JsonNode err = root.get("error");
-        return err.has("error_msg") ? err.get("error_msg").asText() : "Unknown VK error";
-    }
-
-    private void failIfVkError(JsonNode root) {
-        if (root != null && root.has("error")) {
-            JsonNode err = root.get("error");
-            int code = err.has("error_code") ? err.get("error_code").asInt() : -1;
-            String message = err.has("error_msg") ? err.get("error_msg").asText() : "Unknown VK error";
-            throw new RuntimeException("VK error [" + code + "]: " + message);
-        }
-    }
-
-    private String asTextSafe(JsonNode node, String field) {
-        return node != null && node.has(field) && !node.get(field).isNull()
-                ? node.get(field).asText()
-                : null;
-    }
-
-    // Поддержка двух форматов ответа groups.isMember:
-    //  - число 0/1
-    //  - объект { "member": 0/1, ... }
-    private boolean extractMemberFlag(JsonNode resp) {
-        if (resp == null) return false;
-        if (resp.isInt()) {
-            return resp.asInt(0) == 1;
-        }
-        if (resp.isObject() && resp.has(MEMBER)) {
-            return resp.get(MEMBER).asInt(0) == 1;
-        }
-        return false;
+        boolean isMember = parsingService.extractMemberFlag(memberJson.get("response"));
+        return parsingService.buildVkResponse(firstName, lastName, isMember);
     }
 }

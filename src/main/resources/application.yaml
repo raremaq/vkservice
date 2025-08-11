@@ -6,3 +6,9 @@ spring:
 
 token:
   value: ${TOKEN_VALUE}
+
+app:
+  auth:
+    enabled: true
+    user: user
+    password: user
